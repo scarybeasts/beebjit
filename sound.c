@@ -484,24 +484,6 @@ sound_create(int synchronous,
 }
 
 void
-sound_destroy(struct sound_struct* p_sound) {
-  if (p_sound->thread_running) {
-    assert(p_sound->p_driver != NULL);
-    assert(!p_sound->do_exit);
-    p_sound->do_exit = 1;
-    (void) os_thread_destroy(p_sound->p_thread_sound);
-  }
-  if (p_sound->p_driver_frames) {
-    util_free(p_sound->p_driver_frames);
-  }
-  if (p_sound->p_sn_frames) {
-    util_free(p_sound->p_sn_frames);
-  }
-  os_time_free_sleeper(p_sound->p_sleeper);
-  util_free(p_sound);
-}
-
-void
 sound_set_driver(struct sound_struct* p_sound,
                  struct os_sound_struct* p_driver) {
   uint32_t driver_buffer_size;
@@ -806,6 +788,24 @@ sound_advance_sn_timing(struct sound_struct* p_sound) {
                             p_sound->noise_type);
 
   p_sound->prev_system_ticks = curr_system_ticks;
+}
+
+void
+sound_destroy(struct sound_struct* p_sound) {
+  if (p_sound->thread_running) {
+    assert(p_sound->p_driver != NULL);
+    assert(!p_sound->do_exit);
+    p_sound->do_exit = 1;
+    (void) os_thread_destroy(p_sound->p_thread_sound);
+  }
+  if (p_sound->p_driver_frames) {
+    util_free(p_sound->p_driver_frames);
+  }
+  if (p_sound->p_sn_frames) {
+    util_free(p_sound->p_sn_frames);
+  }
+  os_time_free_sleeper(p_sound->p_sleeper);
+  util_free(p_sound);
 }
 
 void
