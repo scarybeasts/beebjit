@@ -483,25 +483,18 @@ sound_create(int synchronous,
   return p_sound;
 }
 
-void
-sound_set_driver(struct sound_struct* p_sound,
-                 struct os_sound_struct* p_driver) {
-  uint32_t driver_buffer_size;
-  uint32_t sample_rate;
+static void
+sound_setup_buffers(struct sound_struct* p_sound,
+                    uint32_t sample_rate,
+                    uint32_t driver_buffer_size,
+                    uint32_t driver_period_size) {
   uint32_t sub_period_size;
   uint32_t sub_period_time_us;
   uint32_t i;
 
-  assert(p_sound->p_driver == NULL);
-  assert(!p_sound->thread_running);
-
-  p_sound->p_driver = p_driver;
-
-  sample_rate = os_sound_get_sample_rate(p_driver);
-  driver_buffer_size = os_sound_get_buffer_size(p_driver);
   p_sound->sample_rate = sample_rate;
   p_sound->driver_buffer_size = driver_buffer_size;
-  p_sound->driver_period_size = os_sound_get_period_size(p_driver);
+  p_sound->driver_period_size = driver_period_size;
 
   /* Calculate the number of time slices to divide a period into, to get around
    * 2ms wakeup latency for client timing.
@@ -531,6 +524,20 @@ sound_set_driver(struct sound_struct* p_sound,
   p_sound->p_driver_frames = util_mallocz(driver_buffer_size * sizeof(int16_t));
   p_sound->p_sn_frames = util_mallocz(
       p_sound->sn_frames_per_driver_buffer_size * sizeof(int16_t));
+}
+
+void
+sound_set_driver(struct sound_struct* p_sound,
+                 struct os_sound_struct* p_driver) {
+  assert(p_sound->p_driver == NULL);
+  assert(!p_sound->thread_running);
+
+  p_sound->p_driver = p_driver;
+
+  sound_setup_buffers(p_sound,
+                      os_sound_get_sample_rate(p_driver),
+                      os_sound_get_buffer_size(p_driver),
+                      os_sound_get_period_size(p_driver));
 }
 
 void
