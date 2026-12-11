@@ -16,13 +16,19 @@ void sound_destroy(struct sound_struct* p_sound);
 
 void sound_set_driver(struct sound_struct* p_sound,
                       struct os_sound_struct* p_driver);
+void sound_set_wav_file_name(struct sound_struct* p_sound,
+                             const char* p_file_name);
 void sound_start_playing(struct sound_struct* p_sound);
 
 void sound_power_on_reset(struct sound_struct* p_sound);
 
 int sound_is_active(struct sound_struct* p_sound);
 int sound_is_synchronous(struct sound_struct* p_sound);
-void sound_tick(struct sound_struct* p_sound, uint64_t curr_time_us);
+int sound_is_capturing(struct sound_struct* p_sound);
+int sound_has_driver(struct sound_struct* p_sound);
+void sound_tick(struct sound_struct* p_sound,
+                uint64_t curr_time_us,
+                int is_fast);
 
 void sound_get_state(struct sound_struct* p_sound,
                      uint8_t* p_volumes,

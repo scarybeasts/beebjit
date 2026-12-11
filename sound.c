@@ -18,6 +18,10 @@ static const uint32_t k_sound_clock_rate = 250000;
 static const uint32_t k_sound_clock_divider = 8;
 /* Anti-aliasing low pass ahead of the downsample to the host rate. */
 static const uint32_t k_sound_aa_cutoff = 16000;
+/* Buffer geometry used when capturing to a WAV file without a sound device. */
+static const uint32_t k_sound_capture_default_sample_rate = 48000;
+static const uint32_t k_sound_capture_buffer_size = 2048;
+static const uint32_t k_sound_capture_period_size = 512;
 
 enum {
   /* 0-2 square wave tone channels, 3 noise channel. */
@@ -27,6 +31,11 @@ enum {
 struct sound_struct {
   /* Underylying driver. */
   struct os_sound_struct* p_driver;
+
+  /* WAV file capture. */
+  struct util_file* p_wav_file;
+  uint64_t wav_data_bytes;
+  uint32_t capture_sample_rate;
 
   /* Configuration. */
   int synchronous;
@@ -354,6 +363,53 @@ sound_direct_write_driver_frames(struct sound_struct* p_sound,
   os_sound_write(p_sound->p_driver, p_driver_frames, num_driver_frames);
 }
 
+static void
+sound_put_le32(uint8_t* p_buf, uint32_t value) {
+  p_buf[0] = (uint8_t) value;
+  p_buf[1] = (uint8_t) (value >> 8);
+  p_buf[2] = (uint8_t) (value >> 16);
+  p_buf[3] = (uint8_t) (value >> 24);
+}
+
+static void
+sound_wav_write_header(struct sound_struct* p_sound) {
+  /* 16-bit mono PCM. */
+  uint8_t header[44];
+  uint32_t sample_rate = p_sound->sample_rate;
+  uint64_t data_bytes = p_sound->wav_data_bytes;
+
+  /* RIFF sizes are 32-bit; past ~12 hours at 48kHz, they saturate. */
+  if (data_bytes > (UINT32_MAX - 36)) {
+    data_bytes = (UINT32_MAX - 36);
+  }
+
+  (void) memcpy(&header[0], "RIFF", 4);
+  sound_put_le32(&header[4], (uint32_t) (36 + data_bytes));
+  (void) memcpy(&header[8], "WAVEfmt ", 8);
+  sound_put_le32(&header[16], 16);
+  /* Format 1 (PCM), 1 channel. */
+  sound_put_le32(&header[20], 0x00010001);
+  sound_put_le32(&header[24], sample_rate);
+  sound_put_le32(&header[28], (sample_rate * 2));
+  /* Block align 2, 16 bits per sample. */
+  sound_put_le32(&header[32], 0x00100002);
+  (void) memcpy(&header[36], "data", 4);
+  sound_put_le32(&header[40], (uint32_t) data_bytes);
+
+  util_file_seek(p_sound->p_wav_file, 0);
+  util_file_write(p_sound->p_wav_file, header, sizeof(header));
+}
+
+static void
+sound_wav_write_frames(struct sound_struct* p_sound,
+                       int16_t* p_frames,
+                       uint32_t num_frames) {
+  uint64_t num_bytes = (num_frames * sizeof(int16_t));
+  /* The host is little endian, like WAV. */
+  util_file_write(p_sound->p_wav_file, p_frames, num_bytes);
+  p_sound->wav_data_bytes += num_bytes;
+}
+
 static void*
 sound_play_thread(void* p) {
   uint8_t volume[4];
@@ -430,6 +486,11 @@ sound_create(int synchronous,
   (void) util_get_u32_option(&p_sound->target_latency,
                              p_options->p_opt_flags,
                              "sound:latency=");
+
+  p_sound->capture_sample_rate = k_sound_capture_default_sample_rate;
+  (void) util_get_u32_option(&p_sound->capture_sample_rate,
+                             p_options->p_opt_flags,
+                             "sound:rate=");
 
   p_sound->filter_cutoff = 7200;
   (void) util_get_u32_option(&p_sound->filter_cutoff,
@@ -530,6 +591,7 @@ void
 sound_set_driver(struct sound_struct* p_sound,
                  struct os_sound_struct* p_driver) {
   assert(p_sound->p_driver == NULL);
+  assert(p_sound->p_wav_file == NULL);
   assert(!p_sound->thread_running);
 
   p_sound->p_driver = p_driver;
@@ -538,6 +600,51 @@ sound_set_driver(struct sound_struct* p_sound,
                       os_sound_get_sample_rate(p_driver),
                       os_sound_get_buffer_size(p_driver),
                       os_sound_get_period_size(p_driver));
+}
+
+void
+sound_set_wav_file_name(struct sound_struct* p_sound,
+                        const char* p_file_name) {
+  assert(p_sound->p_wav_file == NULL);
+
+  /* Capture is driven by emulated time, which only the synchronous sound
+   * model (accurate mode) tracks.
+   */
+  if (!p_sound->synchronous) {
+    log_do_log(k_log_audio,
+               k_log_warning,
+               "WAV capture needs accurate mode, ignoring %s",
+               p_file_name);
+    return;
+  }
+
+  if (p_sound->p_driver == NULL) {
+    sound_setup_buffers(p_sound,
+                        p_sound->capture_sample_rate,
+                        k_sound_capture_buffer_size,
+                        k_sound_capture_period_size);
+  }
+
+  p_sound->p_wav_file = util_file_open(p_file_name, 1, 1);
+  p_sound->wav_data_bytes = 0;
+  /* Placeholder lengths; rewritten on exit. */
+  sound_wav_write_header(p_sound);
+
+  log_do_log(k_log_audio,
+             k_log_info,
+             "capturing to WAV file %s, rate %"PRIu32,
+             p_file_name,
+             p_sound->sample_rate);
+}
+
+int
+sound_is_capturing(struct sound_struct* p_sound) {
+  return (p_sound->p_wav_file != NULL);
+}
+
+int
+sound_has_driver(struct sound_struct* p_sound) {
+  return (p_sound->p_driver != NULL);
 }
 
 void
@@ -618,7 +725,7 @@ sound_power_on_reset(struct sound_struct* p_sound) {
 
 int
 sound_is_active(struct sound_struct* p_sound) {
-  if (p_sound->p_driver == NULL) {
+  if ((p_sound->p_driver == NULL) && (p_sound->p_wav_file == NULL)) {
     return 0;
   }
   return 1;
@@ -797,6 +904,24 @@ sound_advance_sn_timing(struct sound_struct* p_sound) {
   p_sound->prev_system_ticks = curr_system_ticks;
 }
 
+static void
+sound_render_and_capture(struct sound_struct* p_sound) {
+  /* Render sn76489 output up to now and resample it into the driver buffer.
+   * The new driver frames also go to any WAV file.
+   */
+  uint32_t driver_buffer_index = p_sound->driver_buffer_index;
+  uint32_t num_new_frames;
+
+  sound_advance_sn_timing(p_sound);
+  num_new_frames = sound_resample_to_driver_buffer(p_sound);
+
+  if (p_sound->p_wav_file != NULL) {
+    sound_wav_write_frames(p_sound,
+                           (p_sound->p_driver_frames + driver_buffer_index),
+                           num_new_frames);
+  }
+}
+
 void
 sound_destroy(struct sound_struct* p_sound) {
   if (p_sound->thread_running) {
@@ -804,6 +929,13 @@ sound_destroy(struct sound_struct* p_sound) {
     assert(!p_sound->do_exit);
     p_sound->do_exit = 1;
     (void) os_thread_destroy(p_sound->p_thread_sound);
+  }
+  if (p_sound->p_wav_file != NULL) {
+    /* Capture the sound since the last tick. */
+    sound_render_and_capture(p_sound);
+    /* Now the length is known, fill it in. */
+    sound_wav_write_header(p_sound);
+    util_file_close(p_sound->p_wav_file);
   }
   if (p_sound->p_driver_frames) {
     util_free(p_sound->p_driver_frames);
@@ -816,7 +948,9 @@ sound_destroy(struct sound_struct* p_sound) {
 }
 
 void
-sound_tick(struct sound_struct* p_sound, uint64_t curr_time_us) {
+sound_tick(struct sound_struct* p_sound,
+           uint64_t curr_time_us,
+           int is_fast) {
   uint32_t num_full_periods;
   uint32_t num_sub_periods;
   uint32_t num_write_frames;
@@ -830,8 +964,16 @@ sound_tick(struct sound_struct* p_sound, uint64_t curr_time_us) {
 
   assert(sound_is_synchronous(p_sound));
 
-  sound_advance_sn_timing(p_sound);
-  (void) sound_resample_to_driver_buffer(p_sound);
+  sound_render_and_capture(p_sound);
+
+  /* In fast mode, or with no sound device, the frames only go to the WAV
+   * file. Any frames pending for the device are dropped, as fast mode is not
+   * audible.
+   */
+  if (is_fast || (p_driver == NULL)) {
+    p_sound->driver_buffer_index = 0;
+    return;
+  }
 
   driver_buffer_index = p_sound->driver_buffer_index;
   num_full_periods = (driver_buffer_index / driver_period_size);

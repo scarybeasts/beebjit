@@ -105,4 +105,30 @@ eval '(mem[0x71]==5)||bail';\
 q" \
     > /dev/null
 
+# This checks WAV capture: 1.5s at 48kHz 16-bit mono is a 144044 byte file,
+# and the samples are the same in fast mode as when switching to slow mode
+# and back mid-run.
+echo 'Checking WAV capture.'
+TMP_WAV_FAST=$(mktemp)
+TMP_WAV_SWITCH=$(mktemp)
+./beebjit -headless -fast -accurate -cycles 3000000 \
+    -wavfile $TMP_WAV_FAST \
+    > /dev/null
+./beebjit -headless -fast -accurate -debug -cycles 3000000 \
+    -wavfile $TMP_WAV_SWITCH \
+    -commands "breakat 1000000;c;fast;breakat 1500000;c;fast;c" \
+    > /dev/null
+WAV_SIZE=$(wc -c < "$TMP_WAV_FAST")
+if [ "$WAV_SIZE" -ne 144044 ]; then
+  rm -f "$TMP_WAV_FAST" "$TMP_WAV_SWITCH"
+  echo "FAIL: WAV file size $WAV_SIZE, expected 144044"
+  exit 1
+fi
+if ! cmp -s "$TMP_WAV_FAST" "$TMP_WAV_SWITCH"; then
+  rm -f "$TMP_WAV_FAST" "$TMP_WAV_SWITCH"
+  echo "FAIL: WAV capture differs after fast mode switches"
+  exit 1
+fi
+rm -f "$TMP_WAV_FAST" "$TMP_WAV_SWITCH"
+
 echo 'Scripting tests OK.'

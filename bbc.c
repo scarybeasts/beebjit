@@ -3000,18 +3000,29 @@ bbc_cycles_timer_callback(void* p) {
        * here in the slow path. All of the potentially blocking calls are
        * localized to the slow path.
        */
-      sound_tick(p_sound, curr_time_us);
-    } else {
+      sound_tick(p_sound, curr_time_us, 0);
+    }
+    if (!sound_is_synchronous(p_sound) || !sound_has_driver(p_sound)) {
       /* This may adjust p_bbc->last_time_us to maintain smooth timing. */
       bbc_do_sleep(p_bbc, last_time_us, curr_time_us, delta_us);
     }
   } else {
+    struct sound_struct* p_sound = p_bbc->p_sound;
     /* Fast mode.
      * Fast mode is where the system executes as fast as the host CPU can
      * manage. Host CPU usage for the system's main thread will be 100%.
      * Effective system CPU rates of many GHz are likely to be obtained.
      */
     cycles_next_run = p_bbc->cycles_per_run_fast;
+    /* Sound capture still runs in fast mode. It doesn't block, and runs are
+     * kept to normal size so the sound buffers don't overflow.
+     */
+    if (sound_is_capturing(p_sound)) {
+      sound_tick(p_sound, curr_time_us, 1);
+      if (cycles_next_run > p_bbc->cycles_per_run_normal) {
+        cycles_next_run = p_bbc->cycles_per_run_normal;
+      }
+    }
     /* TODO: limit delta_us max size in case system was paused? */
     delta_us = (curr_time_us - last_time_us);
   }

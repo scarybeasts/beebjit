@@ -98,6 +98,7 @@ beebjit_main(void) {
   const char* load_name = NULL;
   const char* capture_name = NULL;
   const char* replay_name = NULL;
+  const char* wav_file_name = NULL;
   const char* p_create_hfe_file = NULL;
   const char* p_create_hfe_spec = NULL;
   const char* p_frames_dir = ".";
@@ -199,6 +200,9 @@ beebjit_main(void) {
       ++i_args;
     } else if (has_1 && !strcmp(arg, "-replay")) {
       replay_name = val1;
+      ++i_args;
+    } else if (has_1 && !strcmp(arg, "-wavfile")) {
+      wav_file_name = val1;
       ++i_args;
     } else if (has_1 && (!strcmp(arg, "-disc") ||
                          !strcmp(arg, "-disc0") ||
@@ -681,6 +685,9 @@ beebjit_main(void) {
     if (ret == 0) {
       sound_set_driver(bbc_get_sound(p_bbc), p_sound_driver);
     }
+  }
+  if (wav_file_name != NULL) {
+    sound_set_wav_file_name(bbc_get_sound(p_bbc), wav_file_name);
   }
 
   if (terminal_flag) {
