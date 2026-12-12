@@ -131,4 +131,29 @@ if ! cmp -s "$TMP_WAV_FAST" "$TMP_WAV_SWITCH"; then
 fi
 rm -f "$TMP_WAV_FAST" "$TMP_WAV_SWITCH"
 
+# This checks the SN76489 write log: booting takes 19 bytes, 5 bytes of log
+# each, the same in fast mode as when switching to slow mode and back mid-run.
+echo 'Checking SN76489 write log.'
+TMP_SNLOG_FAST=$(mktemp)
+TMP_SNLOG_SWITCH=$(mktemp)
+./beebjit -headless -fast -accurate -cycles 6000000 \
+    -opt sound:snlog=$TMP_SNLOG_FAST \
+    > /dev/null
+./beebjit -headless -fast -accurate -debug -cycles 6000000 \
+    -opt sound:snlog=$TMP_SNLOG_SWITCH \
+    -commands "breakat 1000000;c;fast;breakat 1400000;c;fast;c" \
+    > /dev/null
+SNLOG_SIZE=$(wc -c < "$TMP_SNLOG_FAST")
+if [ "$SNLOG_SIZE" -ne 95 ]; then
+  rm -f "$TMP_SNLOG_FAST" "$TMP_SNLOG_SWITCH"
+  echo "FAIL: SN76489 write log size $SNLOG_SIZE, expected 95"
+  exit 1
+fi
+if ! cmp -s "$TMP_SNLOG_FAST" "$TMP_SNLOG_SWITCH"; then
+  rm -f "$TMP_SNLOG_FAST" "$TMP_SNLOG_SWITCH"
+  echo "FAIL: SN76489 write log differs after fast mode switches"
+  exit 1
+fi
+rm -f "$TMP_SNLOG_FAST" "$TMP_SNLOG_SWITCH"
+
 echo 'Scripting tests OK.'

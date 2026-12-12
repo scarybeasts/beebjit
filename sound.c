@@ -37,6 +37,11 @@ struct sound_struct {
   uint64_t wav_data_bytes;
   uint32_t capture_sample_rate;
 
+  /* SN76489 write log. */
+  struct util_file* p_snlog_file;
+  uint8_t snlog_last_value;
+  uint64_t snlog_records;
+
   /* Configuration. */
   int synchronous;
   uint32_t driver_buffer_size;
@@ -450,6 +455,7 @@ sound_create(int synchronous,
              struct bbc_options* p_options) {
   uint32_t i;
   int positive_silence;
+  char* p_snlog_file_name;
 
   struct sound_struct* p_sound = util_mallocz(sizeof(struct sound_struct));
   int16_t quarter_max = (INT16_MAX / 4);
@@ -496,6 +502,23 @@ sound_create(int synchronous,
   (void) util_get_u32_option(&p_sound->filter_cutoff,
                              p_options->p_opt_flags,
                              "sound:filter_cutoff=");
+
+  if (util_get_str_option(&p_snlog_file_name,
+                          p_options->p_opt_flags,
+                          "sound:snlog=")) {
+    /* The write log comes from the write cycle timing of the synchronous
+     * sound model (accurate mode).
+     */
+    if (synchronous) {
+      p_sound->p_snlog_file = util_file_open(p_snlog_file_name, 1, 1);
+    } else {
+      log_do_log(k_log_audio,
+                 k_log_warning,
+                 "SN76489 write log needs accurate mode, ignoring %s",
+                 p_snlog_file_name);
+    }
+    util_free(p_snlog_file_name);
+  }
 
   positive_silence = util_has_option(p_options->p_opt_flags,
                                      "sound:positive-silence");
@@ -733,7 +756,34 @@ sound_is_active(struct sound_struct* p_sound) {
 
 int
 sound_is_synchronous(struct sound_struct* p_sound) {
-  return sound_is_active(p_sound) && p_sound->synchronous;
+  int is_needed = (sound_is_active(p_sound) || (p_sound->p_snlog_file != NULL));
+  return (is_needed && p_sound->synchronous);
+}
+
+static void
+sound_snlog_write(struct sound_struct* p_sound, uint64_t ticks_1us) {
+  uint8_t record[5];
+
+  uint8_t value = p_sound->curr_bus_value;
+  uint32_t cycles = (uint32_t) (ticks_1us * 2);
+
+  /* With the write gate held open, the sn76489 takes the bus value again and
+   * again. Log the first take after the gate opens, then only changes.
+   */
+  if ((p_sound->write_gate_open_bytes_accepted > 1) &&
+      (value == p_sound->snlog_last_value)) {
+    return;
+  }
+  p_sound->snlog_last_value = value;
+
+  /* Record: the 2MHz cycle (uint32 little endian, wraps), then the byte. */
+  record[0] = (cycles & 0xFF);
+  record[1] = ((cycles >> 8) & 0xFF);
+  record[2] = ((cycles >> 16) & 0xFF);
+  record[3] = (cycles >> 24);
+  record[4] = value;
+  util_file_write(p_sound->p_snlog_file, record, sizeof(record));
+  p_sound->snlog_records++;
 }
 
 static void
@@ -866,6 +916,9 @@ sound_advance_sn_timing(struct sound_struct* p_sound) {
         /* 8us cycle, second: transparent register latches open for 2us. */
         sound_sn_do_register_write(p_sound, p_sound->curr_bus_value);
         p_sound->write_gate_open_bytes_accepted++;
+        if (p_sound->p_snlog_file != NULL) {
+          sound_snlog_write(p_sound, ticks);
+        }
         position++;
       } else {
         /* 8us cycle, third: nothing interesting for 4us. */
@@ -936,6 +989,15 @@ sound_destroy(struct sound_struct* p_sound) {
     /* Now the length is known, fill it in. */
     sound_wav_write_header(p_sound);
     util_file_close(p_sound->p_wav_file);
+  }
+  if (p_sound->p_snlog_file != NULL) {
+    /* Log any bytes taken since the last tick. */
+    sound_advance_sn_timing(p_sound);
+    util_file_close(p_sound->p_snlog_file);
+    log_do_log(k_log_audio,
+               k_log_info,
+               "SN76489 write log: %"PRIu64" bytes",
+               p_sound->snlog_records);
   }
   if (p_sound->p_driver_frames) {
     util_free(p_sound->p_driver_frames);
