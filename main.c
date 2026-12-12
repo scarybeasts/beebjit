@@ -66,6 +66,18 @@ main_save_frame(const char* p_frames_dir,
 }
 
 static void
+main_request_exit(struct bbc_struct* p_bbc, uint32_t exit_value) {
+  /* Ask the BBC thread to stop. It sends k_message_exited, the main loop
+   * breaks, and the normal teardown runs (e.g. finishing a -wavfile).
+   */
+  struct cpu_driver* p_cpu_driver = bbc_get_cpu_driver(p_bbc);
+  if (!(p_cpu_driver->p_funcs->get_flags(p_cpu_driver) & k_cpu_flag_exited)) {
+    p_cpu_driver->p_funcs->apply_flags(p_cpu_driver, k_cpu_flag_exited, 0);
+    p_cpu_driver->p_funcs->set_exit_value(p_cpu_driver, exit_value);
+  }
+}
+
+static void
 beebjit_main(void) {
   int i_args;
   size_t read_ret;
@@ -765,7 +777,7 @@ beebjit_main(void) {
         save_frame_count++;
         if (is_exit_on_max_frames_flag && (save_frame_count == max_frames)) {
           log_do_log(k_log_misc, k_log_info, "save frame count exit");
-          os_exit(0);
+          main_request_exit(p_bbc, 0xFFFFFFFE);
         }
       }
       if (do_clear_after_paint) {
@@ -784,16 +796,9 @@ beebjit_main(void) {
      * when syncing a frame to the screen.
      */
     if (window_open && os_window_is_closed(p_window)) {
-      struct cpu_driver* p_cpu_driver = bbc_get_cpu_driver(p_bbc);
       log_do_log(k_log_misc, k_log_info, "OS window closed");
       window_open = 0;
-      if (!(p_cpu_driver->p_funcs->get_flags(p_cpu_driver) &
-            k_cpu_flag_exited)) {
-        p_cpu_driver->p_funcs->apply_flags(p_cpu_driver,
-                                           k_cpu_flag_exited,
-                                           0);
-        p_cpu_driver->p_funcs->set_exit_value(p_cpu_driver, 0xFFFFFFFF);
-      }
+      main_request_exit(p_bbc, 0xFFFFFFFF);
     }
   }
 
