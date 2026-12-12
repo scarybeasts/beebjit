@@ -42,6 +42,7 @@ static const char** s_argv;
 static void
 main_save_frame(const char* p_frames_dir,
                 uint32_t save_frame_count,
+                uint64_t ticks,
                 struct render_struct* p_render) {
   char file_name[256];
   struct util_file* p_file;
@@ -50,9 +51,10 @@ main_save_frame(const char* p_frames_dir,
 
   (void) snprintf(file_name,
                   sizeof(file_name),
-                  "%s/beebjit_frame_%d.bgra",
+                  "%s/beebjit_frame_%d_%"PRIu64".bgra",
                   p_frames_dir,
-                  save_frame_count);
+                  save_frame_count,
+                  ticks);
   p_file = util_file_open(&file_name[0], 1, 1);
   if (p_file == NULL) {
     util_bail("util_file_open failed");
@@ -728,7 +730,7 @@ beebjit_main(void) {
       int do_full_render;
       int do_clear_after_paint;
       int save_frame;
-      uint64_t cycles;
+      uint64_t ticks;
       int do_ack_rendered;
 
       bbc_client_receive_message(p_bbc, &message);
@@ -742,12 +744,12 @@ beebjit_main(void) {
 
       do_full_render = message.data[1];
       do_clear_after_paint = message.data[2];
-      cycles = message.data[3];
+      ticks = message.data[3];
       do_ack_rendered = message.data[4];
 
       save_frame = 0;
       if ((frame_cycles > 0) &&
-          (cycles >= frame_cycles) &&
+          (ticks >= frame_cycles) &&
           (save_frame_count < max_frames)) {
         save_frame = 1;
       }
@@ -759,7 +761,7 @@ beebjit_main(void) {
         os_window_sync_buffer_to_screen(p_window);
       }
       if (save_frame) {
-        main_save_frame(p_frames_dir, save_frame_count, p_render);
+        main_save_frame(p_frames_dir, save_frame_count, ticks, p_render);
         save_frame_count++;
         if (is_exit_on_max_frames_flag && (save_frame_count == max_frames)) {
           log_do_log(k_log_misc, k_log_info, "save frame count exit");
