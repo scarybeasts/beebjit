@@ -163,6 +163,7 @@ struct bbc_struct {
   int test_map_flag;
   int autoboot_flag;
   int do_video_memory_sync;
+  int do_always_video_memory_sync;
   int do_paint_every_tick;
   struct bbc_options options;
   int is_compat_old_1MHz_cycles;
@@ -1821,6 +1822,7 @@ bbc_set_fast_mode_callback(void* p, int is_fast) {
   /* In accurate mode, and when not running super fast, we use the interpreter
    * with a special callback to sync 6502 memory writes to the 6845 CRTC memory
    * reads.
+   * An option extends this to accurate mode when running super fast.
    */
   if (!p_bbc->options.accurate) {
     return;
@@ -1829,7 +1831,7 @@ bbc_set_fast_mode_callback(void* p, int is_fast) {
     return;
   }
   p_cpu_driver = p_bbc->p_cpu_driver;
-  if (!is_fast) {
+  if (!is_fast || p_bbc->do_always_video_memory_sync) {
     p_memory_written_callback = video_advance_for_memory_sync;
   }
   p_cpu_driver->p_funcs->set_memory_written_callback(p_cpu_driver,
@@ -2029,6 +2031,8 @@ bbc_create(int mode,
   if (util_has_option(p_opt_flags, "video:no-memory-sync")) {
     p_bbc->do_video_memory_sync = 0;
   }
+  p_bbc->do_always_video_memory_sync =
+      util_has_option(p_opt_flags, "video:always-memory-sync");
   p_bbc->do_paint_every_tick = util_has_option(p_opt_flags,
                                                "video:paint-every-tick");
 
