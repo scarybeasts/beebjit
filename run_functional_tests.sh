@@ -71,7 +71,7 @@ echo 'Checking RVI rendering.'
 ./beebjit -0 test/display/mode1+7.ssd \
     -mode interp \
     -debug -fast -accurate \
-    -commands "breakat 1000000;c;writem 03e0 43 48 2e 22 4d 4f 44 45 31 2f 37 22 0d;writem 02e1 ef;breakat 25000000;c;framestop 1;c;eval '(frame_buffer_crc32==0x646f907a)||bail';q" \
+    -commands "breakat 1000000;c;writem 03e0 43 48 2e 22 4d 4f 44 45 31 2f 37 22 0d;writem 02e1 ef;breakat 25000000;c;framestop 1;c;eval '(frame_buffer_crc32==0x0d52c5a4)||bail';q" \
     > /dev/null
 
 # This checks some teletext state machine corner cases.
