@@ -327,9 +327,6 @@ teletext_create(void) {
   p_teletext->flash_count = 0;
   p_teletext->scanline = 0;
 
-  teletext_reset_scanline_state(p_teletext);
-  teletext_new_frame_started(p_teletext);
-
   for (i = 0; i < 8; ++i) {
     uint32_t color = 0;
     if (i & 1) {
@@ -343,6 +340,10 @@ teletext_create(void) {
     }
     p_teletext->palette[i] = color;
   }
+
+  /* This uses the palette. */
+  teletext_reset_scanline_state(p_teletext);
+  teletext_new_frame_started(p_teletext);
 
   p_teletext->background_color = 0;
   teletext_generate_black_character(p_teletext);
