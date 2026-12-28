@@ -63,7 +63,7 @@ struct teletext_struct {
   int is_concealed;
   int double_active;
   int flash_active;
-  int had_double_active_this_scanline;
+  int had_double_active_this_row;
   int second_character_row_of_double;
   uint32_t fg_color;
   uint32_t bg_color;
@@ -280,18 +280,18 @@ teletext_advance_scanline(struct teletext_struct* p_teletext) {
     p_teletext->scanline = 0;
     if (p_teletext->second_character_row_of_double) {
       p_teletext->second_character_row_of_double = 0;
-    } else if (p_teletext->had_double_active_this_scanline) {
+    } else if (p_teletext->had_double_active_this_row) {
       p_teletext->second_character_row_of_double = 1;
     }
+    p_teletext->had_double_active_this_row = 0;
   }
-
-  p_teletext->had_double_active_this_scanline = 0;
 }
 
 static inline void
 teletext_new_frame_started(struct teletext_struct* p_teletext) {
   p_teletext->scanline = 0;
   p_teletext->second_character_row_of_double = 0;
+  p_teletext->had_double_active_this_row = 0;
 
   /* Flash counter is a simple 6 bits on the silicon.
    * See SAA5050 reverse engineering thead:
@@ -397,7 +397,12 @@ teletext_handle_control_character(struct teletext_struct* p_teletext,
     break;
   case 0x0D:
     p_teletext->double_active = 1;
-    p_teletext->had_double_active_this_scanline = 1;
+    /* The SAA5050 latches double height for the whole character row, not just
+     * its last scanline. The first scanline of the row does not set the latch.
+     */
+    if (p_teletext->scanline != 0) {
+      p_teletext->had_double_active_this_row = 1;
+    }
     break;
   case 0x10:
     /* Can't select black graphics -- see above. */
